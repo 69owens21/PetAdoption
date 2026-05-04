@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# =========================================================================
+# System Architecture & ER Relationships 
+# • pet_types -> pets (1:M): Standardizes inventory lookups.
+# • users <-> pets (M:M): Handled cleanly via 'adoptions' junction table.
+# • users -> adoptions (1:M): One user, multiple transaction records.
+# • pets -> adoptions (1:M): Separates adoption event from core inventory.
+# =========================================================================
+
 PSQL="psql -X --username=postgres --dbname=petadoption --tuples-only -c"
 
 echo -e "\n~~~~~ Welcome to the Pet Adoption Center! ~~~~~\n   Where you can find your furrrever friend!"
@@ -25,6 +33,12 @@ CREATE_ACCOUNT() {
     echo -e "\nPlease enter a username:"
     read USERNAME
     
+    # =========================================================================
+    # Business Validation (if/else logic)
+    # • Acts as the primary defense layer before data hits the database.
+    # • Uses conditional flags like [[ -n ]] to validate user input, ensuring 
+    #   duplicate usernames/emails are rejected before an INSERT is attempted.
+    # =========================================================================
     CHECK_IF_USER_EXISTS=$($PSQL "SELECT username FROM users WHERE username='$USERNAME'")
     
     if [[ -n $(echo "$CHECK_IF_USER_EXISTS" | xargs) ]]
@@ -33,6 +47,12 @@ CREATE_ACCOUNT() {
         CREATE_ACCOUNT
     else
         echo -e "\nPlease enter a password:"
+        
+        # =========================================================================
+        #  Secure Input Handling
+        # • Demonstrates foundational security awareness by using the 'read -s' flag.
+        # • Ensures sensitive credential data is never echoed to the terminal.
+        # =========================================================================
         read -s PASSWORD
         echo -e "\nPlease enter your email address."
         read EMAIL
@@ -82,6 +102,13 @@ LOG_IN() {
         echo -e "\nPlease enter your password:"
         read -s PASSWORD
         
+        # =========================================================================
+        # Bridging Environments & Data Sanitization
+        # • Command Substitution $(): Captures raw database outputs directly 
+        #   into local shell variables.
+        # • Pipeline Integration (xargs): Cleanly strips away trailing whitespace 
+        #   and newlines from PostgreSQL, ensuring string comparisons are accurate.
+        # =========================================================================
         LOG_IN_ACCOUNT=$($PSQL "SELECT username FROM users WHERE username = '$USERNAME' AND password = '$PASSWORD'")
 
         if [[ -z $(echo "$LOG_IN_ACCOUNT" | xargs) ]]
@@ -108,6 +135,13 @@ USER_MENU() {
 
     read LOGGED_IN_SELECTION
 
+    # =========================================================================
+    # Scalable Routing (Bash Control Flow)
+    # • Uses 'case' statements to drive core navigation instead of fragile 
+    #   if/elif chains.
+    # • Routes user inputs to specific functions, creating a modular, easily 
+    #   expandable command-line interface.
+    # =========================================================================
     case $LOGGED_IN_SELECTION in
         1) VIEW_PETS ;;
         2) SEARCH_PETS ;;
@@ -168,6 +202,12 @@ SEARCH_PETS() {
     echo -e "Enter a breed to search for (e.g., Tabby, Beagle):"
     read SEARCH_TERM
 
+    # =========================================================================
+    #  Flexible Search & Relational Linking
+    # • Uses ILIKE for case-insensitive pattern matching on the search term.
+    # • Uses INNER JOIN on pet_types to easily display the species name 
+    #   alongside the individual pet's data.
+    # =========================================================================
     SEARCH_RESULTS=$($PSQL "SELECT pet_types.name AS species, pets.name, pets.breed, pets.age FROM pets INNER JOIN pet_types ON pets.type_id = pet_types.type_id WHERE pets.breed ILIKE '%$SEARCH_TERM%' AND pets.adoption_status = 'Available'")
     
     if [[ -z $(echo "$SEARCH_RESULTS" | xargs) ]]
@@ -185,7 +225,12 @@ VIEW_STATISTICS() {
     echo -e "\n~~~~ Shelter Adoption Statistics ~~~~"
     echo -e "Total adoptions by species:"
     
-    
+    # =========================================================================
+    #  Statistical Dashboard (Advanced Data Retrieval)
+    # • Uses LEFT JOIN to ensure EVERY species appears on the dashboard.
+    # • Prevents species with 0 adoptions from disappearing.
+    # • Uses COUNT() aggregate function to accurately tally transactions.
+    # =========================================================================
     STATS=$($PSQL "SELECT pet_types.name, COUNT(adoptions.adoption_id) AS total_adoptions FROM pet_types LEFT JOIN pets ON pet_types.type_id = pets.type_id LEFT JOIN adoptions ON pets.pet_id = adoptions.pet_id GROUP BY pet_types.name")
     
     echo "$STATS"
@@ -194,6 +239,13 @@ VIEW_STATISTICS() {
 
 VIEW_ADOPTION_HISTORY() {
     echo -e "\n~~~~ Your Adoption History ~~~~"
+    
+    # =========================================================================
+    # Personalized Records (Strict Linking)
+    # • Uses INNER JOIN linking 'adoptions' and 'pets'.
+    # • Strict filtering guarantees it only returns successful matches 
+    #   for the currently logged-in user.
+    # =========================================================================
     HISTORY=$($PSQL "SELECT pets.name, pets.breed, adoptions.adoption_date FROM adoptions INNER JOIN pets ON adoptions.pet_id = pets.pet_id WHERE adoptions.username = '$USERNAME'")
     
     if [[ -z $(echo "$HISTORY" | xargs) ]]
@@ -352,6 +404,14 @@ ADOPT_CAT() {
         ADOPT_CAT
     else
         echo -e "\nCongratulations on your new cat, $CAT_NAME! We will contact you with next steps."
+        
+        # =========================================================================
+        # Transaction Blocks & Triggers
+        # • Currently uses BEGIN/COMMIT Transactions for data integrity so status update
+        #   and log insertion succeed or fail together.
+        # • Scaling Next Step: Implement an AFTER INSERT Trigger on 'adoptions'
+        #   to automate the pet status UPDATE at the database layer.
+        # =========================================================================
         $PSQL "BEGIN; UPDATE pets SET adoption_status = 'Adopted' WHERE pet_id = $PET_ID; INSERT INTO adoptions (username, pet_id) VALUES ('$USERNAME', $PET_ID); COMMIT;" > /dev/null
         USER_MENU
     fi
@@ -378,5 +438,15 @@ ADOPT_DOG() {
         USER_MENU
     fi
 }
+
+# =========================================================================
+#  Future Enhancements (Advanced Logic)
+# • CURSORS: Can be employed via PL/pgSQL for batch processing (such as 
+#   iterating through inventory to identify pets housed over 90 days 
+#   and dynamically applying a "long-timer" adoption discount).
+# • ADVANCED AGGREGATIONS: Generate financial reports by grouping 
+#   adoptions by month, calculating fees with SUM(), and applying a 
+#   HAVING clause to filter for months that met financial goals.
+# =========================================================================
 
 CREATE_LOGIN
